@@ -2,7 +2,6 @@ package no.nav.sf.henvendelse.api.proxy
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
-import java.io.File
 
 object JsonComparator {
     fun jsonEquals(
@@ -12,7 +11,6 @@ object JsonComparator {
         try {
             jsonEquals(JsonParser.parseString(a), JsonParser.parseString(b))
         } catch (e: Exception) {
-            File("/tmp/jsonSyntaxError").writeText(e.stackTraceToString())
             false
         }
 
@@ -80,7 +78,6 @@ object JsonComparator {
             val missing = set1 - set2
             missing.map { JsonParser.parseString(it) }
         } catch (e: Exception) {
-            File("/tmp/aJsonSyntaxError").writeText(e.stackTraceToString())
             emptyList()
         }
 }

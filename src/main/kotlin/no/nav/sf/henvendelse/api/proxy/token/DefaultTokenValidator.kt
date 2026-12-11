@@ -10,7 +10,6 @@ import no.nav.sf.henvendelse.api.proxy.env
 import no.nav.sf.henvendelse.api.proxy.env_AZURE_APP_CLIENT_ID
 import no.nav.sf.henvendelse.api.proxy.env_AZURE_APP_WELL_KNOWN_URL
 import org.http4k.core.Request
-import java.io.File
 import java.net.URL
 import kotlin.system.measureTimeMillis
 
@@ -39,7 +38,6 @@ class DefaultTokenValidator : TokenValidator {
                 result = jwtTokenValidationHandler.getValidatedTokens(request.toNavRequest()).firstValidToken
             }
         if (result == null) {
-            File("/tmp/novalidtoken").writeText(request.toMessage())
             Metrics.noauth.inc()
         }
         return result

@@ -22,6 +22,7 @@ import no.nav.sf.henvendelse.api.proxy.token.getNAVIdent
 import no.nav.sf.henvendelse.api.proxy.token.isDollyToken
 import no.nav.sf.henvendelse.api.proxy.token.isMachineToken
 import no.nav.sf.henvendelse.api.proxy.token.isNavOBOToken
+import no.nav.sf.henvendelse.api.proxy.token.safeRoute
 import org.http4k.core.Body
 import org.http4k.core.Headers
 import org.http4k.core.HttpHandler
@@ -38,7 +39,6 @@ import org.http4k.server.Http4kServer
 import org.http4k.server.Netty
 import org.http4k.server.asServer
 import org.slf4j.MarkerFactory
-import java.io.File
 import java.nio.ByteBuffer
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -88,7 +88,7 @@ class Application(
         try {
             Cache.get("dummy", 1, 50, "dummy")
         } catch (e: Exception) {
-            File("/tmp/CacheTestException").writeText(e.stackTraceToString())
+            log.warn { "Cache test call failed: ${e.javaClass.simpleName}" }
         }
         refreshLoop() // Refresh access token and cache in advance outside of calls
     }
@@ -155,7 +155,7 @@ class Application(
                 "callIndex" to callIndex.toString(),
             ),
         ) {
-            log.info { "Incoming call ${request.uri}" }
+            log.info { "Incoming call ${request.method} ${request.uri.safeRoute()}" }
             val firstValidToken = tokenValidator.firstValidToken(request, stats)
             if (firstValidToken == null) {
                 log.warn { "Proxy: Not authorized" }
@@ -170,11 +170,11 @@ class Application(
                 return Response(Status.FORBIDDEN).body("Machine token authorization not sufficient")
             } else {
                 if (firstValidToken.isDollyToken()) {
-                    log.info("DOLLY authorized call ${request.method} ${request.uri}")
+                    log.info(teamLogsMarker, "DOLLY authorized call ${request.method} ${request.uri}")
                 }
                 val navIdent = fetchNavIdent(firstValidToken, stats)
                 if (firstValidToken.isDollyToken()) {
-                    log.info("DOLLY got navIdent $navIdent")
+                    log.info(teamLogsMarker, "DOLLY got navIdent $navIdent")
                 }
 
                 try {
@@ -182,23 +182,6 @@ class Application(
                 } catch (e: java.lang.Exception) {
                     log.error { "Failed to fetch issuer from token" }
                 }
-
-                /*
-                val chosenTestUser =
-                    try {
-                        val chosenTestUsers = listOf("Z990454", "Z993068", "N175808")
-                        val navIdentOnToken = firstValidToken.jwtTokenClaims.get("NAVident")?.toString()
-                        if (chosenTestUsers.contains(navIdentOnToken)) {
-                            File("/tmp/testBrukerWasHere-$navIdentOnToken").writeText("true")
-                            true
-                        } else {
-                            false
-                        }
-                    } catch (e: java.lang.Exception) {
-                        log.error { "Failed to check navident on token" }
-                        false
-                    }
-                 */
 
                 val page = request.query("page")?.toInt() ?: 1
                 val pageSize = request.query("pageSize")?.toInt() ?: 50
@@ -214,7 +197,6 @@ class Application(
                     }
 
                 if (navIdent.isEmpty()) {
-                    // File("/tmp/files/message-missing").writeText("($callIndex)" + request.toMessage())
                     return Response(Status.BAD_REQUEST).body("Missing Nav identifier")
                 } else {
                     val forwardRequest = createForwardRequest(request, navIdent, stats)
@@ -229,20 +211,14 @@ class Application(
                             decompressIfGzippedAndRealize(get(aktorIdInFocus, page, pageSize, "henvendelseliste", version))
 
                         if ((forceCache || useHenvendelseListeCache) && henvendelseCacheResponse.status.code == 200) {
-                            stats.logAndUpdateMetrics(
-                                henvendelseCacheResponse.status.code,
-                                forwardRequest.uri,
-                                forwardRequest,
-                                henvendelseCacheResponse,
-                            )
+                            stats.logAndUpdateMetrics(henvendelseCacheResponse.status.code, forwardRequest.uri)
 
                             withLoggingContext(
                                 mapOf(
                                     "status" to henvendelseCacheResponse.status.code.toString(),
                                     "event.duration" to stats.latestCallElapsedTime.toString(),
                                     "src" to stats.srcLabel,
-                                    "uri" to forwardRequest.uri.toString(),
-                                    "aktorId" to aktorIdInFocus,
+                                    "route" to forwardRequest.uri.safeRoute(),
                                     "api_version" to version,
                                     "x-acting-nav-ident" to navIdent,
                                 ),
@@ -250,27 +226,25 @@ class Application(
                                 log.info {
                                     "Summary : Cached Response, " +
                                         "status=${henvendelseCacheResponse.status.code}, call_ms=${stats.latestCallElapsedTime}, " +
-                                        "method=${forwardRequest.method.name}, uri=${forwardRequest.uri}, src=${stats.srcLabel}, apiVersion=$version"
+                                        "method=${forwardRequest.method.name}, route=${forwardRequest.uri.safeRoute()}, " +
+                                        "src=${stats.srcLabel}, apiVersion=$version"
                                 }
                             }
-                            val response =
-                                Response(
-                                    Status.OK,
-                                ).header("Content-Type", "application/json").body(henvendelseCacheResponse.body)
-
-                            File("/tmp/responseFromCache").writeText(response.toMessage())
-                            return response
+                            return Response(Status.OK)
+                                .header("Content-Type", "application/json")
+                                .body(henvendelseCacheResponse.body)
                         }
                     }
 
                     if (firstValidToken.isDollyToken()) {
-                        log.info("DOLLY authorized call BEFORE ${request.method} ${request.uri}")
+                        log.info(teamLogsMarker, "DOLLY authorized call BEFORE ${request.method} ${request.uri}")
                     }
 
                     val response = decompressIfGzippedAndRealize(invokeRequest(forwardRequest, stats))
 
                     if (firstValidToken.isDollyToken()) {
                         log.info(
+                            teamLogsMarker,
                             "DOLLY authorized call AFTER, ${response.status.code}, ${response.bodyString()} ${request.method} ${request.uri}",
                         )
                     }
@@ -284,13 +258,6 @@ class Application(
                             "henvendelseliste",
                             version,
                         )
-//                        if (henvendelseCacheResponse != null && henvendelseCacheResponse.status.code == 200) {
-//                            File(
-//                                "/tmp/latestCompare",
-//                            ).writeText(
-//                                "REQUEST:\n${request.toMessage()}\n\nCACHE:\n${henvendelseCacheResponse.toMessage()}\n\nSF:\n${sfDecompressed.toMessage()}",
-//                            )
-//                        }
                     }
 
                     if (response.status.successful) {
@@ -308,7 +275,7 @@ class Application(
                                 aktorIdInFocus = jsonObject.get("aktorId").asString
                                 Cache.doAsyncDelete(aktorIdInFocus, pathLabel)
                             } catch (e: Exception) {
-                                File("/tmp/failedRequestParsing").writeText("On ${request.uri.path}\n" + e.stackTraceToString())
+                                log.warn { "Failed parsing aktorId from request on ${request.uri.safeRoute()}: ${e.javaClass.simpleName}" }
                             }
                         } else if (request.uri.path.contains("journal")) {
                             // Parse aktorId from response:
@@ -318,7 +285,7 @@ class Application(
                                 aktorIdInFocus = jsonObject.get("aktorId").asString
                                 Cache.doAsyncDelete(aktorIdInFocus, "journal")
                             } catch (e: Exception) {
-                                File("/tmp/failedResponseParsing").writeText("On ${request.uri.path}\n" + e.stackTraceToString())
+                                log.warn { "Failed parsing aktorId from response on ${request.uri.safeRoute()}: ${e.javaClass.simpleName}" }
                             }
                         } else if (request.uri.path.contains("meldingskjede")) {
                             try {
@@ -327,29 +294,26 @@ class Application(
                                 aktorIdInFocus = jsonObject.get("aktorId").asString
                                 Cache.doAsyncDelete(aktorIdInFocus, "lukk")
                             } catch (e: Exception) {
-                                File("/tmp/failedLukkParsing").writeText("On ${request.uri.path}\n" + e.stackTraceToString())
+                                log.warn { "Failed parsing aktorId from response on ${request.uri.safeRoute()}: ${e.javaClass.simpleName}" }
                             }
                         }
-                    } else {
-                        File("/tmp/failResponse-${response.status.code}").writeText(decompressIfGzippedAndRealize(response).toMessage())
                     }
 
-                    stats.logAndUpdateMetrics(response.status.code, forwardRequest.uri, forwardRequest, response)
+                    stats.logAndUpdateMetrics(response.status.code, forwardRequest.uri)
 
                     withLoggingContext(
                         mapOf(
                             "status" to response.status.code.toString(),
                             "event.duration" to stats.latestCallElapsedTime.toString(),
                             "src" to stats.srcLabel,
-                            "uri" to forwardRequest.uri.toString(),
-                            "aktorId" to aktorIdInFocus,
+                            "route" to forwardRequest.uri.safeRoute(),
                             "x-acting-nav-ident" to navIdent,
                         ),
                     ) {
                         log.info(
                             "Summary : status=${response.status.code}, " +
                                 "call_ms=${stats.latestCallElapsedTime}, " +
-                                "method=${forwardRequest.method.name}, uri=${forwardRequest.uri}, src=${stats.srcLabel}",
+                                "method=${forwardRequest.method.name}, route=${forwardRequest.uri.safeRoute()}, src=${stats.srcLabel}",
                         )
 
                         val responseBody = response.bodyString()
@@ -365,6 +329,8 @@ class Application(
 
                         withLoggingContext(
                             mapOf(
+                                "uri" to forwardRequest.uri.toString(),
+                                "aktorId" to aktorIdInFocus,
                                 "responseBody" to responseBody,
                                 "responseHeaders" to responseHeaders.toString(),
                                 "requestAcceptEncoding" to (forwardRequest.header("Accept-Encoding") ?: ""),
