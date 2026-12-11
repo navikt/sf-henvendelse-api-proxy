@@ -82,7 +82,7 @@ class Application(
 
     fun start() {
         log.info {
-            "Starting ${if (devContext) "DEV" else "PROD"}, use cache $useHenvendelseListeCache, team log all $teamLogAll, enforce 1.1 $enforceHttp1_1"
+            "Starting  ${if (devContext) "DEV" else "PROD"}, use cache $useHenvendelseListeCache, team log all $teamLogAll, enforce 1.1 $enforceHttp1_1"
         }
         apiServer(8080).start()
         try {
