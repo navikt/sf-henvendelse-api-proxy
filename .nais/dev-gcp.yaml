@@ -5,6 +5,9 @@ metadata:
   namespace: teamnks
   labels:
     team: teamnks
+  annotations:
+    haproxy.org/backend-config-snippet: |
+      http-request set-log-level silent
 spec:
   image: '{{ image }}'
   port: 8080
